@@ -8,3 +8,5 @@ dist/
 !.env.example
 # Backend environment files
 backend/.env
+# RSA private key
+/backend/keys/private.pem

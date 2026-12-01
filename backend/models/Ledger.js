@@ -30,16 +30,19 @@ const ledgerSchema = new mongoose.Schema({
         required: true,
         min: 0.01
     },
-
     description: {
-        type: String,
-        trim: true,
-        required: true
-    }
+    type: String,
+    trim: true,
+    required: true
+},
+
+signature: {
+    type: String,
+    required: true
+}
 
 }, {
     timestamps: true
 });
-
 // Export schema for tenant-specific database usage
 module.exports = ledgerSchema;

@@ -2,8 +2,10 @@ const { randomUUID } = require('crypto');
 
 const ledgerSchema = require('../models/Ledger');
 const { acquireLock, releaseLock } = require('../config/distributedLock');
-
-// Calculate current balance
+const {
+    generateSignature,
+    verifySignature
+} = require('../utils/rsaService');// Calculate current balance
 async function calculateBalance(Ledger, session = null) {
     let aggregation = Ledger.aggregate([
         {
@@ -125,23 +127,32 @@ async function createTransaction(req, res, type) {
             });
         }
 
-        // Create transaction inside MongoDB session
-        const createdTransactions = await Ledger.create(
-            [
-                {
-                    transactionId: `txn_${randomUUID()}`,
-                    tenantId: req.user.tenantId,
-                    eventId: req.eventId || `evt_${randomUUID()}`,
-                    type,
-                    amount,
-                    description: description.trim()
-                }
-            ],
-            {
-                session
-            }
-        );
+       // Prepare transaction payload
+const transactionData = {
+    transactionId: `txn_${randomUUID()}`,
+    tenantId: req.user.tenantId.toString(),
+    eventId: req.eventId || `evt_${randomUUID()}`,
+    type,
+    amount,
+    description: description.trim()
+};
 
+// Generate RSA-SHA256 digital signature
+const signature = generateSignature(transactionData);
+
+// Save signed transaction
+const createdTransactions = await Ledger.create(
+    [
+        {
+            ...transactionData,
+            tenantId: req.user.tenantId,
+            signature
+        }
+    ],
+    {
+        session
+    }
+);
         const transaction = createdTransactions[0];
 
         // Calculate updated balance inside transaction
@@ -263,10 +274,58 @@ const getTransactions = async (req, res) => {
         });
     }
 };
+// Verify Transaction Digital Signature
+const verifyTransactionSignature = async (req, res) => {
+    try {
+        const { transactionId } = req.params;
 
+        const Ledger = req.tenantConnection.model(
+            'Ledger',
+            ledgerSchema
+        );
+
+        const transaction = await Ledger.findOne({ transactionId });
+
+        if (!transaction) {
+            return res.status(404).json({
+                success: false,
+                message: 'Transaction not found'
+            });
+        }
+
+        const payload = {
+            transactionId: transaction.transactionId,
+            tenantId: transaction.tenantId.toString(),
+            eventId: transaction.eventId,
+            type: transaction.type,
+            amount: transaction.amount,
+            description: transaction.description
+        };
+
+        const isValid = verifySignature(
+            payload,
+            transaction.signature
+        );
+
+        return res.status(200).json({
+            success: true,
+            transactionId,
+            signatureValid: isValid
+        });
+
+    } catch (error) {
+        console.error('Signature Verification Error:', error.message);
+
+        return res.status(500).json({
+            success: false,
+            message: 'Failed to verify transaction signature'
+        });
+    }
+};
 module.exports = {
     createCredit,
     createDebit,
     getBalance,
-    getTransactions
+    getTransactions,
+    verifyTransactionSignature
 };

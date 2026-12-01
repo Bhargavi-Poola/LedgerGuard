@@ -11,7 +11,8 @@ const {
     createCredit,
     createDebit,
     getBalance,
-    getTransactions
+    getTransactions,
+    verifyTransactionSignature
 } = require('../controllers/ledgerController');
 
 // Credit transaction
@@ -46,6 +47,13 @@ router.get(
     verifyToken,
     identifyTenant,
     getTransactions
+);
+// Verify Transaction Signature
+router.get(
+    '/verify/:transactionId',
+    verifyToken,
+    identifyTenant,
+    verifyTransactionSignature
 );
 
 // Get Ledger Analytics
