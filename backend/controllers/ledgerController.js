@@ -1,4 +1,5 @@
 const { randomUUID } = require('crypto');
+const logTransaction = require('../utils/transactionLogger');
 
 const ledgerSchema = require('../models/Ledger');
 const { acquireLock, releaseLock } = require('../config/distributedLock');
@@ -56,6 +57,15 @@ async function createTransaction(req, res, type) {
     let lock = null;
     let session = null;
 
+    const traceId = randomUUID();
+    let transactionId = null;
+
+    logTransaction('TRANSACTION_REQUESTED', {
+        traceId,
+        type,
+        tenantId: req.user?.tenantId?.toString() || null
+    });
+
     try {
         const { amount, description } = req.body;
 
@@ -96,7 +106,21 @@ async function createTransaction(req, res, type) {
         // Acquire distributed lock
         lock = await acquireLock(`ledger:${req.user.tenantId}`);
 
+        if (lock) {
+            logTransaction('TRANSACTION_LOCK_ACQUIRED', {
+                traceId,
+                tenantId: req.user.tenantId.toString(),
+                type
+            });
+        }
+
         if (!lock) {
+            logTransaction('TRANSACTION_REJECTED', {
+                traceId,
+                tenantId: req.user.tenantId.toString(),
+                type,
+                reason: 'Redis lock unavailable'
+            });
             return res.status(409).json({
                 success: false,
                 message: 'Another transaction is being processed. Please try again.'
@@ -108,6 +132,12 @@ async function createTransaction(req, res, type) {
         // Start transaction
         session.startTransaction();
 
+        logTransaction('TRANSACTION_STARTED', {
+            traceId,
+            tenantId: req.user.tenantId.toString(),
+            type
+        });
+
         console.log('MongoDB transaction started');
 
         // Calculate current balance inside transaction
@@ -117,6 +147,15 @@ async function createTransaction(req, res, type) {
         if (type === 'DEBIT' && current.balance < amount) {
 
             await session.abortTransaction();
+
+            logTransaction('TRANSACTION_REJECTED', {
+                traceId,
+                tenantId: req.user.tenantId.toString(),
+                type,
+                reason: 'Insufficient balance',
+                currentBalance: current.balance,
+                requestedAmount: amount
+            });
 
             console.log('Transaction aborted: Insufficient balance');
 
@@ -128,8 +167,9 @@ async function createTransaction(req, res, type) {
         }
 
        // Prepare transaction payload
+transactionId = `txn_${randomUUID()}`;
 const transactionData = {
-    transactionId: `txn_${randomUUID()}`,
+    transactionId,
     tenantId: req.user.tenantId.toString(),
     eventId: req.eventId || `evt_${randomUUID()}`,
     type,
@@ -161,6 +201,15 @@ const createdTransactions = await Ledger.create(
         // Commit transaction
         await session.commitTransaction();
 
+        logTransaction('TRANSACTION_COMMITTED', {
+            traceId,
+            transactionId,
+            tenantId: req.user.tenantId.toString(),
+            type,
+            amount,
+            balance: updated.balance
+        });
+
         console.log('MongoDB transaction committed successfully');
 
         return res.status(201).json({
@@ -172,10 +221,25 @@ const createdTransactions = await Ledger.create(
 
     } catch (error) {
 
+        logTransaction('TRANSACTION_FAILED', {
+            traceId,
+            transactionId,
+            tenantId: req.user?.tenantId?.toString() || null,
+            type,
+            error: error.message
+        });
+
         // Rollback transaction if an error occurs
         if (session && session.inTransaction()) {
             try {
                 await session.abortTransaction();
+                logTransaction('TRANSACTION_ROLLED_BACK', {
+                    traceId,
+                    transactionId,
+                    tenantId: req.user?.tenantId?.toString() || null,
+                    type
+                });
+
                 console.log('MongoDB transaction rolled back');
             } catch (rollbackError) {
                 console.error('Rollback Error:', rollbackError.message);
@@ -195,6 +259,13 @@ const createdTransactions = await Ledger.create(
         if (session) {
             try {
                 await session.endSession();
+
+                logTransaction('TRANSACTION_SESSION_ENDED', {
+                    traceId,
+                    transactionId,
+                    tenantId: req.user?.tenantId?.toString() || null,
+                    type
+                });
                 console.log('MongoDB session ended');
             } catch (error) {
                 console.error('Session End Error:', error.message);
@@ -205,6 +276,13 @@ const createdTransactions = await Ledger.create(
         if (lock) {
             try {
                 await releaseLock(lock);
+
+                logTransaction('TRANSACTION_LOCK_RELEASED', {
+                    traceId,
+                    transactionId,
+                    tenantId: req.user?.tenantId?.toString() || null,
+                    type
+                });
                 console.log('Distributed lock released');
             } catch (error) {
                 console.error('Lock Release Error:', error.message);
@@ -329,3 +407,16 @@ module.exports = {
     getTransactions,
     verifyTransactionSignature
 };
+
+
+
+
+
+
+
+
+
+
+
+
+

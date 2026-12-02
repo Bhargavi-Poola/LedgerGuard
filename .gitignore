@@ -10,3 +10,6 @@ dist/
 backend/.env
 # RSA private key
 /backend/keys/private.pem
+
+# Transaction trace logs
+/backend/logs/
