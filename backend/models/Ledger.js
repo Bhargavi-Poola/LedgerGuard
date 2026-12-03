@@ -28,21 +28,25 @@ const ledgerSchema = new mongoose.Schema({
     amount: {
         type: Number,
         required: true,
-        min: 0.01
+        min: [0.01, 'Amount must be at least 0.01'],
+        max: [1000000, 'Amount cannot exceed 1000000']
     },
-    description: {
-    type: String,
-    trim: true,
-    required: true
-},
 
-signature: {
-    type: String,
-    required: true
-}
+    description: {
+        type: String,
+        trim: true,
+        required: true,
+        maxlength: [200, 'Description cannot exceed 200 characters']
+    },
+
+    signature: {
+        type: String,
+        required: true
+    }
 
 }, {
     timestamps: true
 });
+
 // Export schema for tenant-specific database usage
 module.exports = ledgerSchema;

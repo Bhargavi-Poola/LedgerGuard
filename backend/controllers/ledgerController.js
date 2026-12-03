@@ -3,16 +3,18 @@ const logTransaction = require('../utils/transactionLogger');
 
 const ledgerSchema = require('../models/Ledger');
 const { acquireLock, releaseLock } = require('../config/distributedLock');
+
 const {
     generateSignature,
     verifySignature
-} = require('../utils/rsaService');// Calculate current balance
+} = require('../utils/rsaService');
+
+// Calculate current balance
 async function calculateBalance(Ledger, session = null) {
     let aggregation = Ledger.aggregate([
         {
             $group: {
                 _id: null,
-
                 totalCredits: {
                     $sum: {
                         $cond: [
@@ -22,7 +24,6 @@ async function calculateBalance(Ledger, session = null) {
                         ]
                     }
                 },
-
                 totalDebits: {
                     $sum: {
                         $cond: [
@@ -67,6 +68,19 @@ async function createTransaction(req, res, type) {
     });
 
     try {
+
+        // Validate request body
+        if (
+            !req.body ||
+            typeof req.body !== 'object' ||
+            Array.isArray(req.body)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Request body must be a valid JSON object'
+            });
+        }
+
         const { amount, description } = req.body;
 
         // Validate authenticated tenant
@@ -82,19 +96,24 @@ async function createTransaction(req, res, type) {
             typeof amount !== 'number' ||
             !Number.isFinite(amount) ||
             amount <= 0 ||
+            amount > 1000000 ||
             Math.round(amount * 100) !== amount * 100
         ) {
             return res.status(400).json({
                 success: false,
-                message: 'Amount must be a positive number with up to 2 decimal places'
+                message: 'Amount must be a positive number with up to 2 decimal places and maximum limit of 1000000'
             });
         }
 
         // Validate description
-        if (!description || !description.trim()) {
+        if (
+            typeof description !== 'string' ||
+            !description.trim() ||
+            description.trim().length > 200
+        ) {
             return res.status(400).json({
                 success: false,
-                message: 'Transaction description is required'
+                message: 'Description must be a non-empty string with a maximum of 200 characters'
             });
         }
 
@@ -121,6 +140,7 @@ async function createTransaction(req, res, type) {
                 type,
                 reason: 'Redis lock unavailable'
             });
+
             return res.status(409).json({
                 success: false,
                 message: 'Another transaction is being processed. Please try again.'
@@ -129,6 +149,7 @@ async function createTransaction(req, res, type) {
 
         // Start MongoDB session
         session = await req.tenantConnection.startSession();
+
         // Start transaction
         session.startTransaction();
 
@@ -166,33 +187,35 @@ async function createTransaction(req, res, type) {
             });
         }
 
-       // Prepare transaction payload
-transactionId = `txn_${randomUUID()}`;
-const transactionData = {
-    transactionId,
-    tenantId: req.user.tenantId.toString(),
-    eventId: req.eventId || `evt_${randomUUID()}`,
-    type,
-    amount,
-    description: description.trim()
-};
+        // Prepare transaction payload
+        transactionId = `txn_${randomUUID()}`;
 
-// Generate RSA-SHA256 digital signature
-const signature = generateSignature(transactionData);
+        const transactionData = {
+            transactionId,
+            tenantId: req.user.tenantId.toString(),
+            eventId: req.eventId || `evt_${randomUUID()}`,
+            type,
+            amount,
+            description: description.trim()
+        };
 
-// Save signed transaction
-const createdTransactions = await Ledger.create(
-    [
-        {
-            ...transactionData,
-            tenantId: req.user.tenantId,
-            signature
-        }
-    ],
-    {
-        session
-    }
-);
+        // Generate RSA-SHA256 digital signature
+        const signature = generateSignature(transactionData);
+
+        // Save signed transaction
+        const createdTransactions = await Ledger.create(
+            [
+                {
+                    ...transactionData,
+                    tenantId: req.user.tenantId,
+                    signature
+                }
+            ],
+            {
+                session
+            }
+        );
+
         const transaction = createdTransactions[0];
 
         // Calculate updated balance inside transaction
@@ -233,6 +256,7 @@ const createdTransactions = await Ledger.create(
         if (session && session.inTransaction()) {
             try {
                 await session.abortTransaction();
+
                 logTransaction('TRANSACTION_ROLLED_BACK', {
                     traceId,
                     transactionId,
@@ -241,6 +265,7 @@ const createdTransactions = await Ledger.create(
                 });
 
                 console.log('MongoDB transaction rolled back');
+
             } catch (rollbackError) {
                 console.error('Rollback Error:', rollbackError.message);
             }
@@ -266,7 +291,9 @@ const createdTransactions = await Ledger.create(
                     tenantId: req.user?.tenantId?.toString() || null,
                     type
                 });
+
                 console.log('MongoDB session ended');
+
             } catch (error) {
                 console.error('Session End Error:', error.message);
             }
@@ -283,7 +310,9 @@ const createdTransactions = await Ledger.create(
                     tenantId: req.user?.tenantId?.toString() || null,
                     type
                 });
+
                 console.log('Distributed lock released');
+
             } catch (error) {
                 console.error('Lock Release Error:', error.message);
             }
@@ -352,6 +381,7 @@ const getTransactions = async (req, res) => {
         });
     }
 };
+
 // Verify Transaction Digital Signature
 const verifyTransactionSignature = async (req, res) => {
     try {
@@ -400,6 +430,7 @@ const verifyTransactionSignature = async (req, res) => {
         });
     }
 };
+
 module.exports = {
     createCredit,
     createDebit,
@@ -407,16 +438,3 @@ module.exports = {
     getTransactions,
     verifyTransactionSignature
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
