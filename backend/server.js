@@ -5,7 +5,7 @@ require('dotenv').config();
 const ledgerRoutes = require('./routes/ledgerRoutes');
 // Import Redis Configuration
 const { connectRedis } = require('./config/redis');
-
+const { globalLimiter } = require('./middleware/rateLimiter');
 // Import Routes
 const authRoutes = require('./routes/authRoutes');
 const protectedRoutes = require('./routes/protectedRoutes');
@@ -18,7 +18,8 @@ const app = express();
 // Middleware
 app.use(cors());
 app.use(express.json());
-
+// Global API Rate Limiting
+app.use('/api', globalLimiter);
 // Home Route
 app.get('/', (req, res) => {
     res.json({

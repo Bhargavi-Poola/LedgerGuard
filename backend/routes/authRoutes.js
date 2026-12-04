@@ -1,7 +1,7 @@
 
 const express = require('express');
 const router = express.Router();
-
+const { loginLimiter } = require('../middleware/rateLimiter');
 const {
     registerUser,
     loginUser
@@ -11,6 +11,5 @@ const {
 router.post('/register', registerUser);
 
 // Login API
-router.post('/login', loginUser);
-
+router.post('/login', loginLimiter, loginUser);
 module.exports = router;
